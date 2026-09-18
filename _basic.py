@@ -48,13 +48,15 @@ class Rule(Layer):
 
 @dataclass(frozen=True, eq=False)
 class Heatmap(Layer):
-    """ Scalar field on a regular grid, drawn as an image """
+    """ Scalar field on a regular grid: unit cells, an extent, or your own x and y """
     values     : np.ndarray        = field(default_factory=lambda: np.empty((0, 0)))
+    x          : np.ndarray | None = None   # cell-centre x-coordinates, len(values.shape[1])
+    y          : np.ndarray | None = None   # cell-centre y-coordinates, len(values.shape[0])
     extent     : tuple[float, float, float, float] | None = None   # left, right, bottom, top
     cmap       : str               = "viridis"
     vmin       : float | None      = None
     vmax       : float | None      = None
-    origin     : str               = "upper"  # matplotlib's default: row 0 at the top
+    origin     : str               = "lower"   # y-up, the mathematical default; "upper" = matrix style
     colorbar   : bool              = True
     cbar_label : str | None        = None
     annotate   : str | None        = None     # format spec, e.g. ".2f", writing each cell
@@ -131,7 +133,11 @@ def _draw_rule(ax, L: Rule) -> Drawn:
 
 
 def _cell_centers(L: Heatmap) -> tuple[np.ndarray, np.ndarray]:
-    """ Data coordinates of each cell centre, honouring extent and origin """
+    """ Data coordinates of each cell centre, honouring x/y, extent and origin """
+    if L.x is not None:
+        # The layer stores coordinates already normalised to ascending order, so the
+        # stored values ARE the cell centres, no matter what order the caller gave them.
+        return L.x, L.y
     ny, nx = L.values.shape
     if L.extent is None:
         # imshow's default extent centres cell (i,j) on (j,i) for either origin.
@@ -142,6 +148,19 @@ def _cell_centers(L: Heatmap) -> tuple[np.ndarray, np.ndarray]:
     a, b = (y1, y0) if L.origin == "upper" else (y0, y1)
     ys = a + (np.arange(ny) + 0.5) * (b - a) / ny
     return xs, ys
+
+
+def _edges(c: np.ndarray) -> np.ndarray:
+    """ Cell edges from centres: midpoints between neighbours, a half-gap at each end """
+    n = c.size
+    e = np.empty(n + 1, dtype=float)
+    if n == 1:
+        e[0], e[1] = c[0] - 0.5, c[0] + 0.5
+    else:
+        e[1:-1] = 0.5 * (c[1:] + c[:-1])
+        e[0]    = c[0] - 0.5 * (c[1] - c[0])
+        e[-1]   = c[-1] + 0.5 * (c[-1] - c[-2])
+    return e
 
 
 def _cell_labels(ax, L: Heatmap, im: Any) -> list[Any]:
@@ -162,11 +181,18 @@ def _cell_labels(ax, L: Heatmap, im: Any) -> list[Any]:
 
 @renders(Heatmap)
 def _draw_heatmap(ax, L: Heatmap) -> Drawn:
-    # aspect="auto" is deliberate: imshow otherwise forces equal aspect and silently
-    # overrides whatever the caller set with .aspect()/.equal().
-    im = ax.imshow(L.values, **kwz(L, cmap=L.cmap, vmin=L.vmin, vmax=L.vmax,
-                                   extent=L.extent, origin=L.origin, aspect="auto",
-                                   interpolation="nearest"))
+    if L.x is not None:
+        # User-supplied coordinates: pcolormesh, which also covers non-uniform spacing.
+        # pcolormesh leaves the axes orientation alone, so y coordinates that are
+        # ascending just render y-up, the way the user gave them.
+        im = ax.pcolormesh(_edges(L.x), _edges(L.y), L.values, shading="flat",
+                           **kwz(L, cmap=L.cmap, vmin=L.vmin, vmax=L.vmax))
+    else:
+        # aspect="auto" is deliberate: imshow otherwise forces equal aspect and silently
+        # overrides whatever the caller set with .aspect()/.equal().
+        im = ax.imshow(L.values, **kwz(L, cmap=L.cmap, vmin=L.vmin, vmax=L.vmax,
+                                       extent=L.extent, origin=L.origin, aspect="auto",
+                                       interpolation="nearest"))
     out: list[Any] = [im]
     if L.colorbar:
         cb = ax.figure.colorbar(im, ax=ax)
