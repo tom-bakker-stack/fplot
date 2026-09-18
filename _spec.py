@@ -1,0 +1,76 @@
+""" Immutable plot specification: pure data, imports no plotting backend """
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Mapping
+
+import numpy as np
+
+#NOTE: Why is this not a lambda expression in the file it is used, i.e. builder.py?
+def arr(x: Any) -> np.ndarray:
+    """ Boundary coercion: numpy, jax, or any object exposing __array__ """
+    return np.asarray(x)
+
+@dataclass(frozen=True, eq=False)
+class Layer:
+    """ Base for every drawable layer; feature modules subclass and register a draw fn """
+    # NOTE: eq=False is load-bearing. With the default eq=True this generates a z-only
+    # __eq__/__hash__, and a subclass declaring eq=False INHERITS it rather than falling
+    # back to identity -- so any two same-type layers at the same z would compare equal
+    # and collide in a set, whatever their data. Keep eq=False here and on every subclass.
+    z : int = 0
+
+
+@dataclass(frozen=True)
+class Axes:
+    """ Axis-level settings, applied once per figure """
+    title   : str | None                    = None
+    xlabel  : str | None                    = None
+    ylabel  : str | None                    = None
+    xlim    : tuple[float, float] | None    = None
+    ylim    : tuple[float, float] | None    = None
+    xscale  : str                           = "linear"
+    yscale  : str                           = "linear"
+    aspect  : str | float | None            = None
+    grid    : bool                          = False
+    grid_kw : Mapping[str, Any]             = field(default_factory=dict)
+    legend  : bool                          = False
+    spines  : bool                          = True   # False -> centred math axes
+
+
+@dataclass(frozen=True)
+class Theme:
+    """ Figure-level rendering settings """
+    figsize : tuple[float, float] = (6.4, 4.8)
+    dpi     : int                 = 120
+    fontset : str                 = "cm"    # mathtext fontset; see _text.resolve_fontset
+    usetex  : bool                = False   # opt-in, probed and downgraded in _text
+    style   : str | None          = None
+
+
+@dataclass(frozen=True)
+class Anim:
+    """ Present iff the spec is animated; t runs 0.0 -> 1.0 across frames """
+    frames   : int   = 60
+    fps      : int   = 30
+    repeat   : bool  = True
+    blit     : bool  = False   # NOTE: zorder is ignored by matplotlib under blitting
+    ease     : str   = "smooth"  # "linear" | "smooth" (smoothstep)
+
+
+@dataclass(frozen=True)
+class Spec:
+    """ The whole plot as data; every builder method returns a new one of these """
+    layers : tuple[Layer, ...] = ()
+    axes   : Axes              = field(default_factory=Axes)
+    theme  : Theme             = field(default_factory=Theme)
+    anim   : Anim | None       = None
+
+
+def ease(t: float, kind: str) -> float:
+    """ Map raw frame fraction to eased parameter in [0,1] """
+    if kind == "linear":
+        return t
+    if kind == "smooth":
+        return t * t * (3.0 - 2.0 * t)
+    raise ValueError(f"unknown ease {kind!r}; expected 'linear' or 'smooth'")
