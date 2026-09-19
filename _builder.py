@@ -59,17 +59,49 @@ class Plot:
     def hline(self, y: float, **kw) -> Self:
         return self.add(Rule(value=float(y), axis="y", kw=kw))
 
-    def heatmap(self, values, *, extent=None, cmap: str = "viridis",
+    def heatmap(self, values, *, x=None, y=None, extent=None, cmap: str = "viridis",
                 vmin: float | None = None, vmax: float | None = None,
-                origin: str = "upper", colorbar: bool = True,
+                origin: str | None = None, colorbar: bool = True,
                 cbar_label: str | None = None, annotate: bool | str = False,
                 **kw) -> Self:
-        """ Scalar field on a regular grid; annotate=True or a format spec writes the cells """
+        """ Scalar field on a regular grid; x and y place the cells on your own axes """
         V = arr(values)
         if V.ndim != 2:
             raise ValueError(f"heatmap() needs a 2-D array, got shape {V.shape}")
         if V.size == 0:
             raise ValueError("heatmap() needs a non-empty array")
+        ny, nx = V.shape
+        X = Y = None
+        if (x is None) != (y is None):
+            raise ValueError("heatmap() needs both x= and y= coordinate vectors, or neither")
+        if x is not None:
+            if extent is not None:
+                raise ValueError(
+                    "heatmap() with x= and y= takes your coordinates; extent= is the "
+                    "one-rectangle alternative, not both"
+                )
+            if origin is not None:
+                raise ValueError(
+                    "heatmap() with x= and y= has no origin=; your axes set the order"
+                )
+            X, Y = arr(x).reshape(-1), arr(y).reshape(-1)
+            if X.size != nx:
+                raise ValueError(f"heatmap() x has {X.size} coordinates but the grid has {nx} columns")
+            if Y.size != ny:
+                raise ValueError(f"heatmap() y has {Y.size} coordinates but the grid has {ny} rows")
+            for name, c in (("x", X), ("y", Y)):
+                if c.size > 1 and not (np.all(np.diff(c) > 0) or np.all(np.diff(c) < 0)):
+                    raise ValueError(f"heatmap() {name} must be strictly monotonic, got {c}")
+            # Descending input is normalised here, up front, so the stored layer always
+            # carries ascending coordinates and the drawn figure matches the caller's
+            # axis either way they supplied it.
+            if X.size > 1 and np.diff(X)[0] < 0:
+                X, V = X[::-1], V[:, ::-1]
+            if Y.size > 1 and np.diff(Y)[0] < 0:
+                Y, V = Y[::-1], V[::-1, :]
+            origin = "lower"
+        else:
+            origin = "lower" if origin is None else origin   # fplot's default: y-up
         if origin not in ("upper", "lower"):
             raise ValueError(f"heatmap origin must be 'upper' or 'lower', got {origin!r}")
         if extent is not None:
@@ -79,7 +111,7 @@ class Plot:
         fmt = (".2g" if annotate is True else annotate) or None
         if fmt is not None:
             format(0.0, fmt)                       # fail here, not once per cell at draw time
-        return self.add(Heatmap(values=V, extent=extent, cmap=cmap, vmin=vmin, vmax=vmax,
+        return self.add(Heatmap(values=V, x=X, y=Y, extent=extent, cmap=cmap, vmin=vmin, vmax=vmax,
                                 origin=origin, colorbar=colorbar,
                                 cbar_label=check_math(cbar_label, where="heatmap()"),
                                 annotate=fmt, kw=kw))

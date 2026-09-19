@@ -85,7 +85,29 @@ M = np.arange(12.0).reshape(3, 4)
 def test_heatmap_readme_examples(tmp_path):
     plot().heatmap(M, cmap="magma", cbar_label=r"$|z|$").title("a matrix").save(str(tmp_path / "h1.png"))
     plot().heatmap(M, annotate=".1f", colorbar=False).save(str(tmp_path / "h2.png"))
-    plot().heatmap(M, extent=(0, 4, 0, 3), origin="lower", vmin=0, vmax=11).save(str(tmp_path / "h3.png"))
+    plot().heatmap(M, extent=(0, 4, 0, 3), vmin=0, vmax=11).save(str(tmp_path / "h3.png"))
+    # the matrix look, on purpose
+    plot().heatmap(M, origin="upper").save(str(tmp_path / "h4.png"))
+    xs = np.array([0.0, 1.0, 2.5, 6.0])
+    ys = np.array([0.0, 0.5, 3.0])
+    plot().heatmap(M, x=xs, y=ys, cbar_label=r"$z$", annotate=".0f").save(str(tmp_path / "h5.png"))
+
+
+def test_heatmap_default_is_y_up(tmp_path):
+    # The README's load-bearing claim: the default does NOT invert the y-axis.
+    fig, _ = plot().heatmap(jnp.asarray(M)).figure()
+    assert not fig.axes[0].yaxis_inverted()
+    plt.close(fig)
+
+
+def test_heatmap_places_cells_on_the_given_axes(tmp_path):
+    xs = np.array([0.0, 1.0, 2.5, 6.0])
+    ys = np.array([0.0, 0.5, 3.0])
+    fig, _ = plot().heatmap(jnp.asarray(M), x=xs, y=ys, colorbar=False).figure()
+    ax = fig.axes[0]
+    assert ax.get_xlim() == pytest.approx((-0.5, 7.75))
+    assert ax.get_ylim() == pytest.approx((-0.25, 4.25))
+    plt.close(fig)
 
 
 def test_heatmap_does_not_override_the_callers_aspect():
