@@ -15,27 +15,55 @@ from ._spec import Layer
 
 @dataclass(frozen=True, eq=False)
 class Line(Layer):
-    """ Polyline through (x, y) """
+    """ Polyline through (x, y), or (x, y, zs) on 3-D axes """
     x  : np.ndarray        = field(default_factory=lambda: np.empty(0))
     y  : np.ndarray        = field(default_factory=lambda: np.empty(0))
+    # The third coordinate is `zs`, not `z`: Layer.z is the zorder, on every layer.
+    zs : np.ndarray | None = None
     kw : Mapping[str, Any] = field(default_factory=dict)
+
+    def projection(self) -> str:
+        return "2d" if self.zs is None else "3d"
 
 
 @dataclass(frozen=True, eq=False)
 class Scatter(Layer):
-    """ Point cloud at (x, y) """
+    """ Point cloud at (x, y), or (x, y, zs) on 3-D axes """
     x  : np.ndarray        = field(default_factory=lambda: np.empty(0))
     y  : np.ndarray        = field(default_factory=lambda: np.empty(0))
+    # The third coordinate is `zs`, not `z`: Layer.z is the zorder, on every layer.
+    zs : np.ndarray | None = None
     kw : Mapping[str, Any] = field(default_factory=dict)
+
+    def projection(self) -> str:
+        return "2d" if self.zs is None else "3d"
+
+
+@dataclass(frozen=True, eq=False)
+class Hist(Layer):
+    """ Binned frequency of one sample """
+    values      : np.ndarray                  = field(default_factory=lambda: np.empty(0))
+    bins        : int | str | np.ndarray      = 10   # count, numpy strategy name, or explicit edges
+    range       : tuple[float, float] | None  = None
+    weights     : np.ndarray | None           = None
+    density     : bool                        = False
+    cumulative  : bool                        = False
+    orientation : str                         = "vertical"
+    histtype    : str                         = "bar"
+    kw          : Mapping[str, Any]           = field(default_factory=dict)
 
 
 @dataclass(frozen=True, eq=False)
 class Text(Layer):
-    """ Annotation anchored in data coordinates """
+    """ Annotation anchored in data coordinates; zs places it in 3-D """
     x  : float             = 0.0
     y  : float             = 0.0
     s  : str               = ""
+    zs : float | None      = None
     kw : Mapping[str, Any] = field(default_factory=dict)
+
+    def projection(self) -> str:
+        return "2d" if self.zs is None else "3d"
 
 
 @dataclass(frozen=True, eq=False)
@@ -80,6 +108,21 @@ class Arrow(Layer):
         """ Where the label sits: the midpoint of the shaft """
         return 0.5 * (self.x0 + self.x), 0.5 * (self.y0 + self.y)
 
+    def label_side(self) -> tuple[float, float] | None:
+        """ Unit normal to the shaft that the label is pushed along, or None to sit on the anchor
+
+        The upper side (the right one for a vertical shaft), so the shaft never crosses
+        the text.
+        """
+        dx, dy = self.x - self.x0, self.y - self.y0
+        n = float(np.hypot(dx, dy))
+        if n == 0.0:
+            return None
+        nx, ny = -dy / n, dx / n
+        if ny < 0 or (ny == 0 and nx < 0):
+            nx, ny = -nx, -ny
+        return float(nx), float(ny)
+
 
 @dataclass(frozen=True, eq=False)
 class Vector(Arrow):
@@ -102,6 +145,10 @@ class Vector(Arrow):
         """ Just past the tip, so the label reads as naming the vector """
         return self.x * 1.08, self.y * 1.08
 
+    def label_side(self) -> None:
+        """ Past the tip already clears the shaft """
+        return None
+
 
 def kwz(L: Layer, *, dz: int = 0, **defaults: Any) -> dict[str, Any]:
     """ Merge defaults, zorder and user kw into one dict, letting user kw win """
@@ -113,17 +160,38 @@ def kwz(L: Layer, *, dz: int = 0, **defaults: Any) -> dict[str, Any]:
 
 @renders(Line)
 def _draw_line(ax, L: Line) -> Drawn:
-    return Drawn(artists=tuple(ax.plot(L.x, L.y, **kwz(L))))
+    xyz = (L.x, L.y) if L.zs is None else (L.x, L.y, L.zs)
+    return Drawn(artists=tuple(ax.plot(*xyz, **kwz(L))))
 
 
 @renders(Scatter)
 def _draw_scatter(ax, L: Scatter) -> Drawn:
-    return Drawn(artists=(ax.scatter(L.x, L.y, **kwz(L)),))
+    if L.zs is None:
+        return Drawn(artists=(ax.scatter(L.x, L.y, **kwz(L)),))
+    # depthshade fades points by their distance from the camera, which on a path of
+    # iterates reads as the later points mattering less; keep every marker its colour.
+    return Drawn(artists=(ax.scatter(L.x, L.y, L.zs, **kwz(L, depthshade=False)),))
+
+
+@renders(Hist)
+def _draw_hist(ax, L: Hist) -> Drawn:
+    # NOTE: no warp. A histogram is a statistical summary, not a shape in the plane, so
+    # pushing its bars through an active .transform() would be meaningless -- same reason
+    # Heatmap ignores it.
+    _, _, patches = ax.hist(
+        L.values,
+        **kwz(L, bins=L.bins, range=L.range, weights=L.weights, density=L.density,
+              cumulative=L.cumulative, orientation=L.orientation, histtype=L.histtype),
+    )
+    # histtype="bar" hands back a BarContainer, "step"/"stepfilled" a silent_list of
+    # Polygon; both iterate straight to the artists the animation layer wants.
+    return Drawn(artists=tuple(patches))
 
 
 @renders(Text)
 def _draw_text(ax, L: Text) -> Drawn:
-    return Drawn(artists=(ax.text(L.x, L.y, L.s, **kwz(L)),))
+    xyz = (L.x, L.y) if L.zs is None else (L.x, L.y, L.zs)
+    return Drawn(artists=(ax.text(*xyz, L.s, **kwz(L)),))
 
 
 @renders(Rule)
@@ -203,6 +271,9 @@ def _draw_heatmap(ax, L: Heatmap) -> Drawn:
     return Drawn(artists=tuple(out))
 
 
+LABEL_GAP = 5.0     # points between an arrow's shaft and its label
+
+
 @renders(Arrow)
 def _draw_arrow(ax, L: Arrow) -> Drawn:
     from matplotlib.patches import FancyArrowPatch   # kept local: the spec stays backend-free
@@ -215,8 +286,21 @@ def _draw_arrow(ax, L: Arrow) -> Drawn:
 
     txt = None
     if L.label:
-        txt = ax.text(*L.label_xy(), L.label, ha="center", va="center",
-                      color=kw.get("color", "C0"), zorder=kw["zorder"] + 1)
+        side = L.label_side()
+        if side is None:
+            txt = ax.text(*L.label_xy(), L.label, ha="center", va="center",
+                          color=kw.get("color", "C0"), zorder=kw["zorder"] + 1)
+        else:
+            # Pushed LABEL_GAP points off the shaft, aligned on the side facing it, so
+            # the text clears the line at any zoom or dpi.
+            from matplotlib.transforms import ScaledTranslation
+            nx, ny = side
+            off = ScaledTranslation(nx * LABEL_GAP / 72.0, ny * LABEL_GAP / 72.0,
+                                    ax.figure.dpi_scale_trans)
+            txt = ax.text(*L.label_xy(), L.label, transform=ax.transData + off,
+                          ha="left" if nx > 0.3 else "right" if nx < -0.3 else "center",
+                          va="bottom" if ny > 0.3 else "top" if ny < -0.3 else "center",
+                          color=kw.get("color", "C0"), zorder=kw["zorder"] + 1)
         out.append(txt)
 
     if not L.grow:

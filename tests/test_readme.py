@@ -14,7 +14,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
-from fplot import Arrow, Drawn, Layer, Vector, plot, renders
+from fplot import Arrow, Drawn, Figure, Layer, Vector, figure, plot, renders
 from fplot import complexplane as cx
 from fplot import transform as tf
 
@@ -77,6 +77,45 @@ def test_data_layers_forward_arbitrary_kw(tmp_path):
      .save(str(tmp_path / "layers.png")))
 
 
+# -- histograms --------------------------------------------------------------
+
+SAMPLES = np.linspace(0.0, 5.0, 200)
+SAMPLES_B = SAMPLES + 1.0
+
+
+def test_hist_readme_examples(tmp_path):
+    plot().hist(SAMPLES, bins=30).xlabel(r"$x$").ylabel("count").save(str(tmp_path / "hist1.png"))
+    plot().hist(SAMPLES, bins="auto").save(str(tmp_path / "hist2.png"))
+    plot().hist(SAMPLES, bins=[0.0, 1.0, 2.0, 5.0]).save(str(tmp_path / "hist3.png"))
+
+    pdf = np.exp(-SAMPLES)
+    (plot()
+     .hist(SAMPLES, bins=40, density=True, alpha=0.5, label="samples")
+     .line(SAMPLES, pdf, lw=2, label=r"$p(x)$")
+     .legend()
+     .save(str(tmp_path / "hist4.png")))
+
+    (plot()
+     .hist(SAMPLES, alpha=0.5, label="a")
+     .hist(SAMPLES_B, alpha=0.5, label="b")
+     .legend()
+     .save(str(tmp_path / "hist5.png")))
+
+
+def test_hist_rejects_2d_and_non_finite_as_the_readme_claims():
+    with pytest.raises(ValueError, match="one 1-D sample"):
+        plot().hist(np.arange(12.0).reshape(3, 4))
+    with pytest.raises(ValueError, match="non-finite"):
+        plot().hist(np.array([1.0, np.nan]))
+
+
+def test_hist_is_not_warped_by_an_active_transform():
+    # The README's claim: like .heatmap(), a histogram is a summary, not a shape, so
+    # .transform() leaves it alone -- the stored sample is exactly what went in.
+    L = [x for x in plot().transform(A).hist(SAMPLES).spec.layers if type(x).__name__ == "Hist"][0]
+    assert np.allclose(L.values, SAMPLES)
+
+
 # -- heatmaps ----------------------------------------------------------------
 
 M = np.arange(12.0).reshape(3, 4)
@@ -91,6 +130,22 @@ def test_heatmap_readme_examples(tmp_path):
     xs = np.array([0.0, 1.0, 2.5, 6.0])
     ys = np.array([0.0, 0.5, 3.0])
     plot().heatmap(M, x=xs, y=ys, cbar_label=r"$z$", annotate=".0f").save(str(tmp_path / "h5.png"))
+
+
+def test_heatmap_named_rows_and_columns(tmp_path):
+    corr = np.corrcoef(np.random.default_rng(0).normal(size=(200, 4)), rowvar=False)
+    names = [rf"$X_{{{i}}}$" for i in range(4)]
+    fig, _ = (plot()
+              .heatmap(corr, cmap="coolwarm", vmin=-1, vmax=1, cbar_label="correlation")
+              .xticks(names, rotation=90).yticks(names)
+              .title("Correlation matrix")
+              .figure())
+    assert [t.get_text() for t in fig.axes[0].get_xticklabels()] == names
+    plt.close(fig)
+
+    # x= is coordinates, not names -- the README says so, and the error says where to go.
+    with pytest.raises(ValueError, match=r"numeric cell-centre coordinates"):
+        plot().heatmap(corr, x=names, y=names)
 
 
 def test_heatmap_default_is_y_up(tmp_path):
@@ -150,6 +205,76 @@ def test_growing_vector_animates(tmp_path):
            .equal().xlim(-3, 3).ylim(-3, 3)
            .animate(frames=6, fps=12)
            .save(str(tmp_path / "v.mp4")))
+    assert Path(out).stat().st_size > 0
+
+
+# -- subplots ------------------------------------------------------------
+
+def test_subplots_readme_example(tmp_path):
+    (figure()
+     .add(plot(X, Y).title(r"$\sin$"))
+     .add(plot(X, jnp.cos(X)).title(r"$\cos$"))
+     .shape(1, 2)
+     .size(10, 4)
+     .save(str(tmp_path / "subplots.png")))
+
+
+def test_figure_variadic_shorthand_matches_add():
+    a = figure(plot(X, Y), plot(X, jnp.cos(X)))
+    b = figure().add(plot(X, Y)).add(plot(X, jnp.cos(X)))
+    assert repr(a) == repr(b)
+
+
+def test_readme_shape_drops_wholly_empty_rows():
+    p = [plot(X, Y) for _ in range(28)]
+    assert figure(*p[:24]).shape(7, 4)._grid() == (6, 4)   # 24 fill 6 rows
+    assert figure(*p[:23]).shape(7, 4)._grid() == (6, 4)   # 23 still need 6
+    assert figure(*p).shape(7, 4)._grid() == (7, 4)        # 28 fill it exactly
+
+
+def test_readme_show_fits_the_window_to_the_screen(monkeypatch):
+    from fplot import _screen
+    monkeypatch.setenv(_screen._ENV, "2560x1440")
+    _screen._reset_cache()
+    try:
+        grabbed = {}
+        monkeypatch.setattr(plt, "show", lambda *a, **k: grabbed.setdefault("f", plt.gcf()))
+        figure(*[plot(X, Y) for _ in range(24)]).shape(7, 4).show()
+        assert grabbed["f"].get_size_inches()[1] <= 1440 / 120     # fits the display
+        plt.close(grabbed["f"])
+
+        # ...while a lone plot, which already fits, is left exactly alone.
+        grabbed.clear()
+        plot(X, Y).show()
+        assert grabbed["f"].get_size_inches() == pytest.approx((6.4, 4.8))
+        plt.close(grabbed["f"])
+    finally:
+        _screen._reset_cache()
+
+
+def test_readme_canvas_grows_with_the_grid_and_needs_no_pyplot():
+    # The README's claim: no .size(), no matplotlib -- each cell gets the canvas a lone
+    # Plot would get, capped at 30in a side.
+    fig = figure().shape(7, 4)
+    for i in range(23):
+        fig = fig.add(plot().hist(np.linspace(0, 5, 50)).title(rf"$X_{{{i}}}$").grid())
+    f, _ = fig.figure()
+    # 23 plots into 4 columns fills 6 rows, so the 7th is dropped rather than drawn
+    # blank -- the canvas is sized for the 6 rows that actually appear.
+    assert f.get_size_inches() == pytest.approx((4 * 6.4, 6 * 4.8))
+    plt.close(f)
+
+    lone, _ = figure(plot(X, Y)).figure()
+    assert lone.get_size_inches() == pytest.approx((6.4, 4.8))     # 1x1 is unchanged
+    plt.close(lone)
+
+
+def test_animated_subplots_share_one_funcanimation(tmp_path):
+    out = (figure()
+           .add(plot().transform(ROT90).animate(6, 12))
+           .add(plot().transform(-ROT90).animate(6, 12))
+           .shape(1, 2)
+           .save(str(tmp_path / "both.mp4")))
     assert Path(out).stat().st_size > 0
 
 
@@ -225,6 +350,14 @@ def test_transform_animation_writes_mp4(tmp_path):
 
 def test_entrywise_mode_is_available(tmp_path):
     plot().transform(-np.eye(2), mode="entrywise").animate(8, 12).save(str(tmp_path / "e.mp4"))
+
+
+def test_layers_after_transform_are_pushed_through_it(tmp_path):
+    (plot()
+     .transform(A, det=False)
+     .vector(1.0, 0.0, label=r"$v$")
+     .unit_circle()
+     .equal().save(str(tmp_path / "tf_layers.png")))
 
 
 def test_transform_low_level_surface(tmp_path):

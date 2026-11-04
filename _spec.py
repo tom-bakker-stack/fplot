@@ -20,6 +20,23 @@ class Layer:
     # and collide in a set, whatever their data. Keep eq=False here and on every subclass.
     z : int = 0
 
+    def projection(self) -> str:
+        """ "2d" or "3d": which kind of axes this layer draws on
+
+        A plot is 3-D as soon as any of its layers is, and every layer then has to be;
+        the renderer raises on a mix rather than silently dropping a dimension. Layers
+        that genuinely work on either kind return "any".
+        """
+        return "2d"
+
+
+@dataclass(frozen=True)
+class Ticks:
+    """ Explicit tick positions, optionally renamed """
+    pos    : tuple[float, ...]        = ()
+    labels : tuple[str, ...] | None   = None
+    kw     : Mapping[str, Any]        = field(default_factory=dict)
+
 
 @dataclass(frozen=True)
 class Axes:
@@ -27,8 +44,13 @@ class Axes:
     title   : str | None                    = None
     xlabel  : str | None                    = None
     ylabel  : str | None                    = None
+    zlabel  : str | None                    = None   # 3-D plots only
     xlim    : tuple[float, float] | None    = None
     ylim    : tuple[float, float] | None    = None
+    zlim    : tuple[float, float] | None    = None   # 3-D plots only
+    view    : tuple[float, float] | None    = None   # (elev, azim) in degrees, 3-D only
+    xticks  : Ticks | None                  = None
+    yticks  : Ticks | None                  = None
     xscale  : str                           = "linear"
     yscale  : str                           = "linear"
     aspect  : str | float | None            = None
@@ -46,6 +68,9 @@ class Theme:
     fontset : str                 = "cm"    # mathtext fontset; see _text.resolve_fontset
     usetex  : bool                = False   # opt-in, probed and downgraded in _text
     style   : str | None          = None
+    # .show() only: shrink a canvas bigger than the display, and scale the text with it.
+    # Saved files ignore this -- output must not depend on the attached monitor.
+    fit_screen : bool             = True
 
 
 @dataclass(frozen=True)
@@ -65,6 +90,10 @@ class Spec:
     axes   : Axes              = field(default_factory=Axes)
     theme  : Theme             = field(default_factory=Theme)
     anim   : Anim | None       = None
+    # Set by .transform(A): the linear map subsequently-added vectors, arrows, lines,
+    # scatter points and complex-plane layers get pushed through, so they land in the
+    # same warped picture as the transform's own grid instead of ignoring it.
+    warp   : np.ndarray | None = None
 
 
 def ease(t: float, kind: str) -> float:

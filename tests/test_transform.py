@@ -328,3 +328,68 @@ def test_transform_layers_are_frozen_and_hashable_by_identity():
     with pytest.raises(Exception):
         g.A = np.eye(2)
     assert {g, tf.grid(SHEAR)}.__len__() == 2      # eq=False -> identity semantics
+
+
+# ------------------------------------------------------- active warp on later layers
+
+def test_vector_added_after_transform_is_warped():
+    v = plot().transform(SQUEEZE, det=False).vector(1.0, 1.0).spec.layers[-1]
+    assert np.allclose([v.x, v.y], SQUEEZE @ [1.0, 1.0])
+
+
+def test_arrow_added_after_transform_warps_both_endpoints():
+    a = plot().transform(SHEAR, det=False).arrow((1.0, 0.0), (2.0, 1.0)).spec.layers[-1]
+    assert np.allclose([a.x0, a.y0], SHEAR @ [1.0, 0.0])
+    assert np.allclose([a.x, a.y], SHEAR @ [2.0, 1.0])
+
+
+def test_line_and_scatter_added_after_transform_are_warped():
+    x = np.array([1.0, 2.0, 3.0])
+    y = np.array([0.0, 1.0, 0.0])
+    pts = np.stack([x, y], axis=-1) @ SQUEEZE.T
+
+    line = plot().transform(SQUEEZE, det=False).line(x, y).spec.layers[-1]
+    assert np.allclose(line.x, pts[:, 0]) and np.allclose(line.y, pts[:, 1])
+
+    scat = plot().transform(SQUEEZE, det=False).scatter(x, y).spec.layers[-1]
+    assert np.allclose(scat.x, pts[:, 0]) and np.allclose(scat.y, pts[:, 1])
+
+
+def test_layers_added_before_transform_are_unaffected():
+    p = plot().vector(1.0, 0.0).transform(SQUEEZE, det=False)
+    v = p.spec.layers[0]
+    assert (v.x, v.y) == (1.0, 0.0)
+
+
+def test_layers_without_any_transform_are_unwarped():
+    v = plot().vector(1.0, 0.0).spec.layers[0]
+    assert (v.x, v.y) == (1.0, 0.0)
+
+
+def test_unit_circle_after_transform_carries_the_warp_and_draws_an_ellipse(ax):
+    from fplot._registry import draw_fn
+
+    uc = plot().transform(SQUEEZE, det=False).unit_circle().spec.layers[-1]
+    assert np.allclose(uc.warp, SQUEEZE)
+
+    d = draw_fn(uc)(ax, uc)
+    xdata, ydata = d.artists[0].get_data()
+    th = np.linspace(0.0, 2.0 * np.pi, 512)
+    pts = np.stack([np.cos(th), np.sin(th)], axis=-1) @ SQUEEZE.T
+    assert np.allclose(xdata, pts[:, 0], atol=1e-9)
+    assert np.allclose(ydata, pts[:, 1], atol=1e-9)
+
+
+def test_phasor_after_transform_warps_the_tip(ax):
+    from fplot._registry import draw_fn
+
+    ph = plot().transform(SQUEEZE, det=False).phasor(1 + 1j).spec.layers[-1]
+    d = draw_fn(ph)(ax, ph)
+    tip = np.asarray(d.artists[0]._posA_posB[1])
+    assert np.allclose(tip, SQUEEZE @ [1.0, 1.0])
+
+
+def test_phasor_arc_and_active_transform_are_rejected():
+    from fplot import complexplane as cx
+    with pytest.raises(ValueError, match="arc="):
+        cx.phasor(1 + 1j, arc=True, warp=SQUEEZE)

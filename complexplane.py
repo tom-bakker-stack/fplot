@@ -157,6 +157,7 @@ class UnitCircle(Layer):
     labels    : str | None        = None     # "index" | "power" | "exp"
     circle_kw : Mapping[str, Any] = field(default_factory=dict)
     point_kw  : Mapping[str, Any] = field(default_factory=dict)
+    warp      : np.ndarray | None = None     # set by Plot.transform(); a linear map on the plane
 
 
 @dataclass(frozen=True, eq=False)
@@ -168,6 +169,7 @@ class Phasor(Layer):
     label : str | None         = None
     spin  : float              = 0.0      # turns swept across the animation
     kw    : Mapping[str, Any]  = field(default_factory=dict)
+    warp  : np.ndarray | None  = None     # set by Plot.transform(); a linear map on the plane
 
 
 @dataclass(frozen=True, eq=False)
@@ -221,20 +223,32 @@ def _root_label(k: int, n: int, kind: str) -> str:
     return r"$1$" if k == 0 else rf"$e^{{2\pi i \cdot {k}/{n}}}$"
 
 
+def _warp_pts(warp: np.ndarray | None, x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """ Push (x, y) arrays through the active .transform() matrix, if any """
+    if warp is None:
+        return x, y
+    out = np.stack([x, y], axis=-1) @ warp.T
+    return out[..., 0], out[..., 1]
+
+
 @renders(UnitCircle)
 def _draw_unit_circle(ax: Any, L: UnitCircle) -> Drawn:
     th = np.linspace(0.0, 2.0 * np.pi, 512)
+    # A circle warped by a general linear map is an ellipse, so this samples the
+    # circle pointwise and pushes each sample through, rather than special-casing.
+    cx, cy = _warp_pts(L.warp, L.radius * np.cos(th), L.radius * np.sin(th))
     ckw = {"color": "0.4", "linewidth": 1.2, "zorder": L.z, **dict(L.circle_kw)}
-    out = list(ax.plot(L.radius * np.cos(th), L.radius * np.sin(th), **ckw))
+    out = list(ax.plot(cx, cy, **ckw))
 
     if L.n:
         w = roots_of_unity(L.n, L.radius)
+        wx, wy = _warp_pts(L.warp, w.real, w.imag)
         pkw = {"color": "C0", "zorder": L.z + 1, **dict(L.point_kw)}
-        out.append(ax.scatter(w.real, w.imag, **pkw))
+        out.append(ax.scatter(wx, wy, **pkw))
         if L.labels:
-            for k, wk in enumerate(w):
-                p = wk * 1.14
-                out.append(ax.annotate(_root_label(k, L.n, L.labels), xy=(p.real, p.imag),
+            for k in range(L.n):
+                px, py = wx[k] * 1.14, wy[k] * 1.14
+                out.append(ax.annotate(_root_label(k, L.n, L.labels), xy=(px, py),
                                        ha="center", va="center", zorder=L.z + 2))
     return Drawn(artists=tuple(out))
 
@@ -245,12 +259,14 @@ def _draw_phasor(ax: Any, L: Phasor) -> Drawn:
 
     w = complex(L.w)
     r, th0 = abs(w), float(np.angle(w))
+    tipx, tipy = _warp_pts(L.warp, np.array(w.real), np.array(w.imag))
+    tipx, tipy = float(tipx), float(tipy)
     # zorder rides inside the merged dict; passing it alongside **kw would raise the
     # moment a caller supplies zorder= of their own.
     kw = {"arrowstyle": "-|>", "mutation_scale": 14, "color": "C3", "linewidth": 1.6,
           "zorder": L.z + 1, **dict(L.kw)}
 
-    arrow = FancyArrowPatch((0.0, 0.0), (w.real, w.imag), **kw)
+    arrow = FancyArrowPatch((0.0, 0.0), (tipx, tipy), **kw)
     ax.add_patch(arrow)
     out: list[Any] = [arrow]
 
@@ -264,7 +280,7 @@ def _draw_phasor(ax: Any, L: Phasor) -> Drawn:
 
     txt = None
     if L.label:
-        txt = ax.annotate(L.label, xy=(w.real * 1.1, w.imag * 1.1),
+        txt = ax.annotate(L.label, xy=(tipx * 1.1, tipy * 1.1),
                           ha="center", va="center", zorder=L.z + 2)
         out.append(txt)
 
@@ -274,7 +290,8 @@ def _draw_phasor(ax: Any, L: Phasor) -> Drawn:
     def upd(t: float) -> tuple[Any, ...]:
         """ Rotate the phasor through t of the full spin """
         ang = th0 + 2.0 * np.pi * L.spin * t
-        tip = (r * np.cos(ang), r * np.sin(ang))
+        tx, ty = _warp_pts(L.warp, np.array(r * np.cos(ang)), np.array(r * np.sin(ang)))
+        tip = (float(tx), float(ty))
         arrow.set_positions((0.0, 0.0), tip)
         if arc is not None:
             arc.theta2 = float(np.degrees(ang))
@@ -323,7 +340,8 @@ def argand(extent: float | None = None, *, ticks: float | None = None,
 
 
 def unit_circle(n: int = 0, *, radius: float = 1.0, labels: str | None = None,
-                z: int = 0, point_kw: Mapping[str, Any] | None = None, **kw: Any) -> UnitCircle:
+                z: int = 0, point_kw: Mapping[str, Any] | None = None,
+                warp: np.ndarray | None = None, **kw: Any) -> UnitCircle:
     """ Circle of the given radius, with its n-th roots of unity when n >= 1 """
     if radius <= 0:
         raise ValueError(f"unit_circle radius must be positive, got {radius}")
@@ -332,18 +350,24 @@ def unit_circle(n: int = 0, *, radius: float = 1.0, labels: str | None = None,
     if labels is not None and labels not in ("index", "power", "exp"):
         raise ValueError(f"labels must be 'index', 'power', 'exp' or None, got {labels!r}")
     return UnitCircle(z=z, radius=float(radius), n=int(n), labels=labels,
-                      circle_kw=kw, point_kw=dict(point_kw or {}))
+                      circle_kw=kw, point_kw=dict(point_kw or {}), warp=warp)
 
 
 def phasor(w: complex, *, arc: bool = False, arc_r: float | None = None,
-           label: str | None = None, spin: float = 0.0, z: int = 0, **kw: Any) -> Phasor:
+           label: str | None = None, spin: float = 0.0, z: int = 0,
+           warp: np.ndarray | None = None, **kw: Any) -> Phasor:
     """ Arrow from the origin to w; a non-zero spin makes it animatable """
     w = complex(w)
     if not (np.isfinite(w.real) and np.isfinite(w.imag)):
         raise ValueError(f"phasor needs a finite tip, got {w}")
     if arc_r is not None and arc_r <= 0:
         raise ValueError(f"phasor arc_r must be positive, got {arc_r}")
-    return Phasor(z=z, w=w, arc=arc, arc_r=arc_r, label=label, spin=float(spin), kw=kw)
+    if arc and warp is not None:
+        raise ValueError(
+            "phasor() arc= draws a circular angle sweep, which a general linear "
+            "transform() does not preserve -- pass arc=False under an active transform"
+        )
+    return Phasor(z=z, w=w, arc=arc, arc_r=arc_r, label=label, spin=float(spin), kw=kw, warp=warp)
 
 
 def domain_color(f: Callable[[np.ndarray], Any] = _ident,
