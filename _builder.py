@@ -96,6 +96,7 @@ class Plot:
         """
         if not callable(f):
             raise TypeError(f"fn() plots a function; got {type(f).__name__} -- use .line(x, y) for data")
+        domain = _sample.once(domain)
         if _sample.dims(domain, where="fn()") == 1:
             if kind not in (None, "line"):
                 raise ValueError(f"fn(): a 1-D domain draws a curve; kind={kind!r} needs a 2-D domain")
@@ -640,7 +641,7 @@ def _zs(z, x: np.ndarray, *, where: str) -> np.ndarray | None:
 
 
 def _xy(x, y) -> tuple[np.ndarray, np.ndarray]:
-    """ Accept (y), (x, y), numpy or jax; index-as-x when y is omitted """
+    """ Accept (y), (x, y), any array or iterable; index-as-x when y is omitted """
     if y is None:
         y = arr(x)
         return np.arange(len(y), dtype=float), y

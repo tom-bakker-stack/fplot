@@ -17,7 +17,8 @@ from typing import Any, Callable, Mapping, Sequence
 import numpy as np
 
 from ._registry import Drawn, renders
-from ._spec import Layer
+from ._sample import _backends
+from ._spec import Layer, arr
 
 # NOTE: eq=False throughout, matching _basic -- the generated __eq__ would compare
 # ndarray fields elementwise and raise on the ambiguous truth value.
@@ -133,9 +134,15 @@ def domain_rgb(
 ) -> np.ndarray:
     """ Evaluate f on a rectangle and return its domain colouring, shape (ny,nx,3) """
     Z = _grid(re, im, res)
-    with np.errstate(all="ignore"):
-        W = np.asarray(f(Z))
-    return complex_srgb(W, **kw)
+    err = None
+    for b in _backends():   # numpy first, then mlx / jax if loaded
+        try:
+            with np.errstate(all="ignore"):
+                W = arr(f(b.to(Z)))
+            return complex_srgb(W, **kw)
+        except Exception as e:
+            err = err or e
+    raise err
 
 
 # ---------------------------------------------------------------- layers ----

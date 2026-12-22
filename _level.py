@@ -345,6 +345,7 @@ def _constraints(gs: Any, *, where: str) -> list[tuple[Callable, str, float]]:
 def _sample_g(g: Callable, domain: Any, res: Any, *,
               where: str) -> tuple[np.ndarray, np.ndarray | None, np.ndarray]:
     """ (x, y, g) on a 2-D domain, (x, None, g) on a 1-D one """
+    domain = _sample.once(domain)
     if _sample.dims(domain, where=where) == 1:
         if res is not None and not np.isscalar(res):
             raise ValueError(f"{where}: a 1-D domain takes one res, got {res!r}")

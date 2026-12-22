@@ -1,6 +1,7 @@
 """ Immutable plot specification: pure data, imports no plotting backend """
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
@@ -8,8 +9,17 @@ import numpy as np
 
 #NOTE: Why is this not a lambda expression in the file it is used, i.e. builder.py?
 def arr(x: Any) -> np.ndarray:
-    """ Boundary coercion: numpy, jax, or any object exposing __array__ """
-    return np.asarray(x)
+    """ Boundary coercion: numpy, jax, mlx, torch, lists, or any iterable of numbers """
+    # Generators, map(), dict views: np.asarray would wrap them as one opaque object.
+    if (isinstance(x, Iterable) and not isinstance(x, (Sequence, np.ndarray, str, bytes))
+            and not hasattr(x, "__array__")):
+        x = list(x)
+    try:
+        return np.asarray(x)
+    except (TypeError, ValueError, RuntimeError):
+        if hasattr(x, "tolist"):   # dtypes numpy can't read, e.g. mlx bfloat16
+            return np.asarray(x.tolist())
+        raise
 
 @dataclass(frozen=True, eq=False)
 class Layer:
