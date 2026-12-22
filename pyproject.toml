@@ -1,0 +1,22 @@
+[project]
+name = "fplot"
+version = "0.1.0"
+description = "A fluent, immutable plotting builder for general and mathematical figures"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["matplotlib>=3.8", "numpy>=1.24"]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "jax"]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+# The code sits at the project root (no fplot/fplot folder): map the package name fplot to this folder
+[tool.setuptools]
+package-dir = {"fplot" = "."}
+packages = ["fplot"]
+
+[tool.setuptools.package-data]
+fplot = ["py.typed"]
