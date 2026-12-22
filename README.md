@@ -288,7 +288,7 @@ from fplot import plot
 A = np.array([[2.0, 1.0], [0.0, 0.5]])
 
 (plot()
-    .transform(A, det=True, eigen=True)
+    .transform(A, det=True, eigen=True, width=0.6, color="#A9C4F5")   # a light grid, so the eigen lines stand out
     .xlim(-7, 7).ylim(-7, 7)
     .title(r"$\det A = 1,\ \lambda \in \{2, \frac{1}{2}\}$")
     .show())
