@@ -7,3 +7,6 @@ PLAN.md
 *.egg-info/
 build/
 dist/
+
+# Local Claude Code settings
+.claude/
